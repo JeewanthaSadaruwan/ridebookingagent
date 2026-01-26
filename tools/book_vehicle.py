@@ -1,13 +1,93 @@
 """Tool for booking a vehicle for a trip."""
 
 from strands import tool
-from db.database import (
+from services.booking_service import (
     create_dispatch,
-    get_vehicle_by_id,
     create_booking,
     save_booking_summary,
 )
+from services.vehicle_service import (
+    get_vehicle_by_id,
+    list_available_vehicles as list_available_vehicles_service,
+)
 import random
+import re
+
+
+def _normalize_identifier(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
+
+
+def _vehicle_matches(identifier: str, vehicle: dict) -> bool:
+    vehicle_id = _normalize_identifier(vehicle.get("vehicle_id", ""))
+    if vehicle_id and identifier == vehicle_id:
+        return True
+
+    license_plate = _normalize_identifier(vehicle.get("license_plate", ""))
+    if license_plate and identifier == license_plate:
+        return True
+
+    make = vehicle.get("make") or ""
+    model = vehicle.get("model") or ""
+    vehicle_type = vehicle.get("type") or ""
+
+    combined = _normalize_identifier(f"{make} {model}")
+    if combined and (identifier == combined or identifier in combined or combined in identifier):
+        return True
+
+    combined_with_type = _normalize_identifier(f"{make} {model} {vehicle_type}")
+    if combined_with_type and (
+        identifier == combined_with_type
+        or identifier in combined_with_type
+        or combined_with_type in identifier
+    ):
+        return True
+
+    model_norm = _normalize_identifier(model)
+    if model_norm and identifier == model_norm:
+        return True
+
+    make_norm = _normalize_identifier(make)
+    if make_norm and identifier == make_norm:
+        return True
+
+    type_norm = _normalize_identifier(vehicle_type)
+    if type_norm and identifier == type_norm:
+        return True
+
+    return False
+
+
+def _resolve_vehicle(vehicle_identifier: str):
+    if not vehicle_identifier:
+        return None, "Vehicle identifier is required"
+
+    vehicle = get_vehicle_by_id(vehicle_identifier)
+    if vehicle:
+        return vehicle, None
+
+    identifier = _normalize_identifier(str(vehicle_identifier))
+    if not identifier:
+        return None, f"Vehicle {vehicle_identifier} not found"
+
+    matches = []
+    for candidate in list_available_vehicles_service():
+        if _vehicle_matches(identifier, candidate):
+            matches.append(candidate)
+
+    if len(matches) == 1:
+        return matches[0], None
+    if len(matches) > 1:
+        match_labels = ", ".join(
+            f"{v.get('vehicle_id')} ({v.get('make')} {v.get('model')})"
+            for v in matches
+        )
+        return None, (
+            f"Multiple vehicles match '{vehicle_identifier}': {match_labels}. "
+            "Please specify the vehicle_id."
+        )
+
+    return None, f"Vehicle {vehicle_identifier} not found"
 
 
 @tool
@@ -43,18 +123,20 @@ def book_vehicle(
         dict: Booking confirmation with tracking details
     """
     # Get vehicle details
-    vehicle = get_vehicle_by_id(vehicle_id)
+    vehicle, resolve_error = _resolve_vehicle(vehicle_id)
     
-    if not vehicle:
+    if resolve_error:
         return {
             "status": "error",
-            "message": f"Vehicle {vehicle_id} not found"
+            "message": resolve_error
         }
     
+    resolved_vehicle_id = vehicle['vehicle_id']
+
     if vehicle['status'] != 'available':
         return {
             "status": "error",
-            "message": f"Vehicle {vehicle_id} is not available"
+            "message": f"Vehicle {resolved_vehicle_id} is not available"
         }
     
     try:
@@ -77,7 +159,7 @@ def book_vehicle(
             try:
                 booking_id = create_booking(
                     user_id=user_id,
-                    vehicle_id=vehicle_id,
+                    vehicle_id=resolved_vehicle_id,
                     pickup_location=pickup_location,
                     dropoff_location=dropoff_location,
                     pickup_time=requested_time,
@@ -99,7 +181,7 @@ def book_vehicle(
                     save_booking_summary(
                         user_id=user_id,
                         booking_id=booking_id,
-                        vehicle_id=vehicle_id,
+                        vehicle_id=resolved_vehicle_id,
                         session_id=session_id,
                         vehicle_name=vehicle_name,
                         vehicle_type=vehicle.get("type"),
@@ -123,7 +205,7 @@ def book_vehicle(
         
         # Create dispatch in database
         dispatch_id = create_dispatch(
-            vehicle_id=vehicle_id,
+            vehicle_id=resolved_vehicle_id,
             trip_id=None,  # No longer required - dynamic booking
             driver_name=driver_name,
             driver_contact=driver_contact,
@@ -136,13 +218,13 @@ def book_vehicle(
         )
         
         print(f"✅ Dispatch created: {dispatch_id}")
-        print(f"✅ Booking details: Vehicle {vehicle_id}, {pickup_location} → {dropoff_location}")
+        print(f"✅ Booking details: Vehicle {resolved_vehicle_id}, {pickup_location} → {dropoff_location}")
         
         return {
             "success": True,
             "booking_id": booking_id if booking_id else dispatch_id,
             "dispatch_id": dispatch_id,
-            "vehicle_id": vehicle_id,
+            "vehicle_id": resolved_vehicle_id,
             "vehicle_info": f"{vehicle['year']} {vehicle['make']} {vehicle['model']}",
             "license_plate": vehicle['license_plate'],
             "status": "booked",
