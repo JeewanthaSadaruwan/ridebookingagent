@@ -1,7 +1,7 @@
 """Tool to get user's booking history from database."""
 
 from strands import tool
-from db.database import get_user_bookings
+from services.booking_service import get_user_bookings
 
 
 @tool

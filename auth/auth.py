@@ -1,13 +1,11 @@
 """User authentication module for ride booking system."""
 
-import psycopg2
-import psycopg2.extras
 import hashlib
 import secrets
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Tuple
 import re
-from config.settings import DATABASE_URL
+from db.database import get_db_connection
 
 
 def hash_password(password: str, salt: str = None) -> Tuple[str, str]:
@@ -87,11 +85,11 @@ def signup_user(email: str, password: str, full_name: str, phone: str) -> Dict:
         return {"success": False, "message": "Invalid phone number format (use +94XXXXXXXXX or 0XXXXXXXXX)"}
     
     try:
-        conn = psycopg2.connect(DATABASE_URL)
+        conn = get_db_connection()
         cursor = conn.cursor()
         
         # Check if email already exists
-        cursor.execute("SELECT user_id FROM users WHERE email = %s", (email.lower(),))
+        cursor.execute("SELECT user_id FROM users WHERE email = ?", (email.lower(),))
         if cursor.fetchone():
             cursor.close()
             conn.close()
@@ -107,7 +105,7 @@ def signup_user(email: str, password: str, full_name: str, phone: str) -> Dict:
         # Insert user
         cursor.execute("""
             INSERT INTO users (user_id, email, password_hash, salt, full_name, phone, created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (user_id, email.lower(), hashed_pwd, salt, full_name, phone, 
               datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
         
@@ -137,13 +135,13 @@ def login_user(email: str, password: str) -> Dict:
         Dict with success status and user info or error message
     """
     try:
-        conn = psycopg2.connect(DATABASE_URL)
-        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        conn = get_db_connection()
+        cursor = conn.cursor()
         
         # Get user by email
         cursor.execute("""
             SELECT user_id, email, password_hash, salt, full_name, phone, created_at
-            FROM users WHERE email = %s
+            FROM users WHERE email = ?
         """, (email.lower(),))
         
         user = cursor.fetchone()
@@ -179,11 +177,11 @@ def login_user(email: str, password: str) -> Dict:
 def update_last_login(user_id: str):
     """Update user's last login timestamp."""
     try:
-        conn = psycopg2.connect(DATABASE_URL)
+        conn = get_db_connection()
         cursor = conn.cursor()
         
         cursor.execute("""
-            UPDATE users SET last_login = %s WHERE user_id = %s
+            UPDATE users SET last_login = ? WHERE user_id = ?
         """, (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), user_id))
         
         conn.commit()
@@ -196,12 +194,12 @@ def update_last_login(user_id: str):
 def get_user_by_id(user_id: str) -> Optional[Dict]:
     """Get user information by user ID."""
     try:
-        conn = psycopg2.connect(DATABASE_URL)
-        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        conn = get_db_connection()
+        cursor = conn.cursor()
         
         cursor.execute("""
             SELECT user_id, email, full_name, phone, created_at, last_login
-            FROM users WHERE user_id = %s
+            FROM users WHERE user_id = ?
         """, (user_id,))
         
         user = cursor.fetchone()
@@ -227,27 +225,27 @@ def update_user_profile(user_id: str, full_name: str = None, phone: str = None) 
         Dict with success status and message
     """
     try:
-        conn = psycopg2.connect(DATABASE_URL)
+        conn = get_db_connection()
         cursor = conn.cursor()
         
         updates = []
         params = []
         
         if full_name:
-            updates.append("full_name = %s")
+            updates.append("full_name = ?")
             params.append(full_name)
         
         if phone:
             if not validate_phone(phone):
                 return {"success": False, "message": "Invalid phone number format"}
-            updates.append("phone = %s")
+            updates.append("phone = ?")
             params.append(phone)
         
         if not updates:
             return {"success": False, "message": "No updates provided"}
         
         params.append(user_id)
-        query = f"UPDATE users SET {', '.join(updates)} WHERE user_id = %s"
+        query = f"UPDATE users SET {', '.join(updates)} WHERE user_id = ?"
         
         cursor.execute(query, params)
         conn.commit()
@@ -274,11 +272,11 @@ def change_password(user_id: str, old_password: str, new_password: str) -> Dict:
     """
     try:
         # Verify old password
-        conn = psycopg2.connect(DATABASE_URL)
-        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        conn = get_db_connection()
+        cursor = conn.cursor()
         
         cursor.execute("""
-            SELECT password_hash, salt FROM users WHERE user_id = %s
+            SELECT password_hash, salt FROM users WHERE user_id = ?
         """, (user_id,))
         
         user = cursor.fetchone()
@@ -303,7 +301,7 @@ def change_password(user_id: str, old_password: str, new_password: str) -> Dict:
         
         # Update password
         cursor.execute("""
-            UPDATE users SET password_hash = %s, salt = %s WHERE user_id = %s
+            UPDATE users SET password_hash = ?, salt = ? WHERE user_id = ?
         """, (new_hash, new_salt, user_id))
         
         conn.commit()

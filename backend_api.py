@@ -20,8 +20,6 @@ from pydantic import BaseModel, EmailStr
 from typing import Optional, List
 from datetime import datetime, timedelta
 import jwt
-import psycopg2
-import psycopg2.extras
 import requests
 
 # Import your existing auth functions
@@ -29,15 +27,19 @@ from auth.auth import signup_user, login_user, get_user_by_id
 from tools.geocode_location import geocode_location
 from tools.calculate_route import calculate_route
 from db.database import (
-    get_booking_by_id,
-    cancel_booking as cancel_booking_db,
-    save_booking_summary,
-    get_recent_booking_summaries,
     save_chat_history,
     get_recent_chat_history,
+    get_db_connection,
+)
+from services.booking_service import (
+    get_booking_by_id,
+    cancel_booking as cancel_booking_service,
+    create_booking as create_booking_service,
+    save_booking_summary,
+    get_recent_booking_summaries,
     get_user_bookings,
 )
-from config.settings import DATABASE_URL
+from services.vehicle_service import list_available_vehicles
 
 # Initialize FastAPI
 app = FastAPI(title="Ride Booking Agent API", version="1.0.0")
@@ -205,11 +207,11 @@ async def signup(request: SignupRequest):
             raise HTTPException(status_code=400, detail=result["message"])
         
         # Get the newly created user
-        conn = psycopg2.connect(DATABASE_URL)
+        conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("""
             SELECT user_id, email, full_name, phone 
-            FROM users WHERE user_id = %s
+            FROM users WHERE user_id = ?
         """, (result["user_id"],))
         user_data = cursor.fetchone()
         cursor.close()
@@ -239,11 +241,11 @@ async def signup(request: SignupRequest):
 async def get_profile(user_id: str = Depends(verify_token)):
     """Get current user profile"""
     try:
-        conn = psycopg2.connect(DATABASE_URL)
+        conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("""
             SELECT user_id, email, full_name, phone 
-            FROM users WHERE user_id = %s
+            FROM users WHERE user_id = ?
         """, (user_id,))
         user_data = cursor.fetchone()
         cursor.close()
@@ -312,10 +314,10 @@ async def chat(request: ChatRequest, user_id: str = Depends(verify_token)):
         print(f"Chat request from user {user_id}: {request.message}")
         
         # Get user details for context
-        conn = psycopg2.connect(DATABASE_URL)
+        conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT email, full_name FROM users WHERE user_id = %s
+            SELECT email, full_name FROM users WHERE user_id = ?
         """, (user_id,))
         user_data = cursor.fetchone()
         cursor.close()
@@ -506,9 +508,19 @@ async def get_recent_bookings(user_id: str = Depends(verify_token)):
 async def create_booking(request: CreateBookingRequest, user_id: str = Depends(verify_token)):
     """Create new booking"""
     try:
-        # For now, return a mock booking
-        # TODO: Integrate with your booking system
-        booking_id = f"booking_{datetime.now().timestamp()}"
+        booking_id = create_booking_service(
+            user_id=user_id,
+            vehicle_id=request.vehicleId,
+            pickup_location=request.pickup.text,
+            dropoff_location=request.dropoff.text,
+            pickup_time=request.scheduledTime or datetime.now().isoformat(),
+            passenger_count=1,
+            distance_km=request.distance,
+            duration_minutes=int(request.duration) if request.duration else None,
+            estimated_cost=request.estimatedCost,
+            special_requirements="",
+            calendar_event_id=None,
+        )
         scheduled_time = request.scheduledTime or datetime.now().isoformat()
         vehicle_label = request.vehicleName or "Vehicle"
         if request.vehicleType:
@@ -573,13 +585,17 @@ async def create_booking(request: CreateBookingRequest, user_id: str = Depends(v
 async def get_booking(booking_id: str, user_id: str = Depends(verify_token)):
     """Get booking details"""
     try:
-        # TODO: Get from database
+        booking = get_booking_by_id(booking_id)
+        if not booking:
+            raise HTTPException(status_code=404, detail="Booking not found")
+        if str(booking.get("user_id")) != str(user_id):
+            raise HTTPException(status_code=403, detail="Not authorized to view this booking")
         return {
             "success": True,
             "data": {
-                "id": booking_id,
-                "userId": user_id,
-                "status": "confirmed"
+                "id": booking.get("booking_id") or booking_id,
+                "userId": booking.get("user_id") or user_id,
+                "status": booking.get("status") or "confirmed"
             }
         }
     except Exception as e:
@@ -601,7 +617,7 @@ async def cancel_booking(booking_id: str, user_id: str = Depends(verify_token)):
                 "message": "Booking already cancelled"
             }
 
-        if not cancel_booking_db(booking_id):
+        if not cancel_booking_service(booking_id):
             raise HTTPException(status_code=400, detail="Failed to cancel booking")
 
         return {
@@ -703,21 +719,26 @@ async def reverse_geocode(request: ReverseGeocodeRequest, user_id: str = Depends
 async def get_vehicles(user_id: str = Depends(verify_token)):
     """Get available vehicles"""
     try:
-        # TODO: Use your list_available_vehicles tool
+        vehicles = list_available_vehicles()
+        formatted = []
+        for vehicle in vehicles:
+            features = vehicle.get("features") or ""
+            feature_list = [item.strip() for item in features.split(",") if item.strip()]
+            formatted.append({
+                "id": vehicle.get("vehicle_id"),
+                "type": vehicle.get("type"),
+                "name": " ".join(
+                    part for part in [vehicle.get("make"), vehicle.get("model")] if part
+                ).strip() or vehicle.get("type"),
+                "capacity": int(vehicle.get("capacity") or 0),
+                "features": feature_list,
+                "pricePerKm": 50,
+                "basePrice": 200,
+                "available": vehicle.get("status") == "available",
+            })
         return {
             "success": True,
-            "data": [
-                {
-                    "id": "vehicle_1",
-                    "type": "Economy",
-                    "name": "Toyota Prius",
-                    "capacity": 4,
-                    "features": ["Air Conditioning", "GPS"],
-                    "pricePerKm": 50,
-                    "basePrice": 200,
-                    "available": True
-                }
-            ]
+            "data": formatted
         }
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

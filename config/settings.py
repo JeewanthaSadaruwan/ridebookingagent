@@ -13,8 +13,13 @@ SESSION_ID = "vehicle-dispatch-agent-session"
 RECENT_BOOKING_HISTORY_LIMIT = int(os.getenv("RECENT_BOOKING_HISTORY_LIMIT", "5"))
 RECENT_CHAT_HISTORY_LIMIT = int(os.getenv("RECENT_CHAT_HISTORY_LIMIT", "5"))
 
-# Database Configuration
+# Database Configuration (SQLite shared in-memory by default)
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql://user:password@localhost:5432/ride_booking"
+    "file:ride_booking?mode=memory&cache=shared"
 )
+
+# Service endpoints
+BOOKING_SERVICE_URL = os.getenv("BOOKING_SERVICE_URL", "http://localhost:9001")
+VEHICLE_SERVICE_URL = os.getenv("VEHICLE_SERVICE_URL", "http://localhost:9002")
+SERVICE_TIMEOUT_SECONDS = float(os.getenv("SERVICE_TIMEOUT_SECONDS", "10"))

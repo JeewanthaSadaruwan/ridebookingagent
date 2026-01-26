@@ -1,6 +1,6 @@
 # Ride Booking Agent - AI-Powered Ride Booking System
 
-A full-stack ride booking application for Sri Lanka using **React**, **FastAPI**, and **PostgreSQL**. Features an AI-powered conversational agent built with OpenAI GPT-4o and AWS Strands for natural language ride booking.
+A full-stack ride booking application for Sri Lanka using **React**, **FastAPI**, and **SQLite (in-memory by default)**. Features an AI-powered conversational agent built with OpenAI GPT-4o and AWS Strands for natural language ride booking.
 
 ---
 
@@ -19,14 +19,14 @@ A full-stack ride booking application for Sri Lanka using **React**, **FastAPI**
 ### Backend
 - **FastAPI** (Python) REST API
 - **JWT Authentication** with HTTP Bearer tokens
-- **PostgreSQL** database with psycopg2
+- **SQLite** database (in-memory by default via sqlite3)
 - **OpenAI GPT-4o** for AI conversations
 - **AWS Strands** agent framework
 <!-- - **Google Maps API** for geocoding and routing -->
 - **Google Calendar API** for bookings (optional)
 
 ### Database
-- **PostgreSQL** with the following tables:
+- **SQLite** with the following tables:
   - `users` - User authentication and profiles
   - `bookings` - Ride booking records
   - `vehicles` - Available vehicles (50+ entries)
@@ -53,44 +53,19 @@ A full-stack ride booking application for Sri Lanka using **React**, **FastAPI**
 ### Prerequisites
 - Python 3.8+
 - Node.js 18+
-- PostgreSQL 13+
 - OpenAI API key
 - Google Maps API key
 
-### 1. Install PostgreSQL
-
-**Ubuntu/Debian:**
-```bash
-sudo apt update
-sudo apt install postgresql postgresql-contrib
-sudo systemctl start postgresql
-```
-
-**macOS:**
-```bash
-brew install postgresql@15
-brew services start postgresql@15
-```
-
-**Windows:**
-Download and install from [postgresql.org](https://www.postgresql.org/download/)
-
-### 2. Create Database
-```bash
-sudo -u postgres psql
-CREATE DATABASE ride_booking;
-CREATE USER ride_user WITH PASSWORD 'your_password';
-GRANT ALL PRIVILEGES ON DATABASE ride_booking TO ride_user;
-\q
-```
-
-### 3. Configure Environment Variables
+### 1. Configure Environment Variables
 
 Create a `.env` file in the project root:
 
 ```env
 # Database
-DATABASE_URL=postgresql://ride_user:your_password@localhost:5432/ride_booking
+# Shared in-memory SQLite (default)
+DATABASE_URL=file:ride_booking?mode=memory&cache=shared
+# Or a persistent local file
+# DATABASE_URL=ride_booking.db
 
 # API Keys
 OPENAI_API_KEY=your_openai_api_key_here
@@ -100,25 +75,26 @@ GOOGLE_MAPS_API_KEY=your_google_maps_api_key_here
 SECRET_KEY=your-secret-key-change-this-in-production-2026
 ```
 
-### 4. Install Backend Dependencies
+### 2. Install Backend Dependencies
 ```bash
 pip install -r requirements.txt
 ```
 
-### 5. Initialize Database
+### 3. Initialize Database
 ```bash
 python -m db.init_db
 ```
 
-This will create all necessary tables and populate the vehicles table.
+This will create all necessary tables and populate the vehicles table. For in-memory runs, you will need to re-run this after each restart.
+If you run the booking and vehicle services as separate processes, use a file-backed `DATABASE_URL` so both services share the same data.
 
-### 6. Install Frontend Dependencies
+### 4. Install Frontend Dependencies
 ```bash
 cd frontend
 npm install
 ```
 
-### 7. (Optional) Set Up Google Calendar
+### 5. (Optional) Set Up Google Calendar
 
 For calendar integration:
 
@@ -140,6 +116,18 @@ For calendar integration:
 python backend_api.py
 ```
 Backend runs on: **http://localhost:8080**
+
+### Start Booking Service (Terminal 2)
+```bash
+uvicorn microservices.booking_service.app:app --host 0.0.0.0 --port 9001
+```
+Booking service runs on: **http://localhost:9001**
+
+### Start Vehicle Service (Terminal 3)
+```bash
+uvicorn microservices.vehicle_service.app:app --host 0.0.0.0 --port 9002
+```
+Vehicle service runs on: **http://localhost:9002**
 
 ### Start Frontend Dev Server (Terminal 2)
 ```bash
@@ -268,46 +256,52 @@ The agent has access to 12 specialized tools:
 ### Users Table
 ```sql
 CREATE TABLE users (
-    id SERIAL PRIMARY KEY,
-    email VARCHAR(255) UNIQUE NOT NULL,
-    password_hash VARCHAR(255) NOT NULL,
-    name VARCHAR(255) NOT NULL,
-    phone VARCHAR(50),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    user_id TEXT PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_login TEXT
 );
 ```
 
 ### Bookings Table
 ```sql
 CREATE TABLE bookings (
-    id SERIAL PRIMARY KEY,
-    user_id INTEGER REFERENCES users(id),
-    vehicle_id VARCHAR(50) NOT NULL,
-    vehicle_name VARCHAR(255),
-    pickup_location VARCHAR(500) NOT NULL,
-    dropoff_location VARCHAR(500) NOT NULL,
-    pickup_time TIMESTAMP NOT NULL,
-    estimated_cost DECIMAL(10, 2),
-    distance DECIMAL(10, 2),
-    duration VARCHAR(50),
-    status VARCHAR(50) DEFAULT 'pending',
-    calendar_event_id VARCHAR(255),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    booking_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    vehicle_id TEXT NOT NULL,
+    pickup_location TEXT NOT NULL,
+    dropoff_location TEXT NOT NULL,
+    pickup_time TEXT NOT NULL,
+    passenger_count INTEGER NOT NULL,
+    distance_km REAL,
+    duration_minutes INTEGER,
+    estimated_cost REAL,
+    special_requirements TEXT,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    calendar_event_id TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(user_id),
+    FOREIGN KEY (vehicle_id) REFERENCES vehicles(vehicle_id)
 );
 ```
 
 ### Vehicles Table
 ```sql
 CREATE TABLE vehicles (
-    id VARCHAR(50) PRIMARY KEY,
-    name VARCHAR(255) NOT NULL,
-    type VARCHAR(100) NOT NULL,
+    vehicle_id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
     capacity INTEGER NOT NULL,
-    base_price DECIMAL(10, 2),
-    price_per_km DECIMAL(10, 2),
-    available BOOLEAN DEFAULT TRUE,
-    features TEXT[],
-    current_location VARCHAR(255)
+    features TEXT,
+    current_location TEXT,
+    status TEXT NOT NULL,
+    license_plate TEXT,
+    year INTEGER,
+    make TEXT,
+    model TEXT
 );
 ```
 
@@ -347,7 +341,10 @@ The application requires the following environment variables in `.env`:
 
 | Variable | Description | Required |
 |----------|-------------|----------|
-| `DATABASE_URL` | PostgreSQL connection string | Yes |
+| `DATABASE_URL` | SQLite connection string or file path | Yes |
+| `BOOKING_SERVICE_URL` | Booking service base URL | Yes |
+| `VEHICLE_SERVICE_URL` | Vehicle service base URL | Yes |
+| `SERVICE_TIMEOUT_SECONDS` | Service request timeout (seconds) | No |
 | `OPENAI_API_KEY` | OpenAI API key for GPT-4o | Yes |
 | `GOOGLE_MAPS_API_KEY` | Google Maps API key | Yes |
 | `SECRET_KEY` | JWT secret for authentication | Yes |
@@ -369,12 +366,6 @@ Deploy to any static hosting:
 - **Netlify**
 - **Cloudflare Pages**
 - **AWS S3 + CloudFront**
-
-### Database
-- **Railway PostgreSQL**
-- **Supabase**
-- **AWS RDS**
-- **Google Cloud SQL**
 
 ---
 

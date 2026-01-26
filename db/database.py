@@ -1,14 +1,13 @@
 """Database helper functions for vehicle dispatch system."""
 
 import json
+import re
+import sqlite3
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
-
-import psycopg2
-import psycopg2.extras
-import re
-from typing import List, Dict, Optional
+from typing import Dict, List, Optional
 from config.settings import (
     DATABASE_URL,
     RECENT_BOOKING_HISTORY_LIMIT,
@@ -19,6 +18,21 @@ LOG_FILE = Path(__file__).resolve().parent.parent / "logs" / "booking_agent.log"
 LOG_PREFIX_RE = re.compile(r"^(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) - ")
 USER_LOG_RE = re.compile(r"User message \(session=(?P<session>[^)]+)\): (?P<content>.*)$", re.DOTALL)
 ASSISTANT_LOG_RE = re.compile(r"Agent response \(session=(?P<session>[^)]+)\): (?P<content>.*)$", re.DOTALL)
+
+_DB_IS_URI = DATABASE_URL.startswith("file:")
+_SCHEMA_LOCK = threading.Lock()
+_SCHEMA_INITIALIZED = False
+
+
+def _configure_connection(conn: sqlite3.Connection) -> sqlite3.Connection:
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+_KEEPER_CONN = _configure_connection(
+    sqlite3.connect(DATABASE_URL, uri=_DB_IS_URI, check_same_thread=False)
+)
 
 
 def _iter_log_records(path: Path) -> List[str]:
@@ -97,9 +111,38 @@ def _extract_messages_from_log(session_ids: set[str]) -> Dict[str, List[Dict]]:
     return results
 
 
+def _ensure_schema() -> None:
+    global _SCHEMA_INITIALIZED
+    if _SCHEMA_INITIALIZED:
+        return
+    with _SCHEMA_LOCK:
+        if _SCHEMA_INITIALIZED:
+            return
+        from db import init_db
+
+        init_db.init_database(reset=False)
+        _SCHEMA_INITIALIZED = True
+
+
+def _ensure_column(
+    conn: sqlite3.Connection,
+    table_name: str,
+    column_name: str,
+    column_type: str,
+) -> None:
+    cursor = conn.cursor()
+    cursor.execute(f"PRAGMA table_info({table_name})")
+    columns = {row["name"] for row in cursor.fetchall()}
+    if column_name not in columns:
+        cursor.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_type}")
+
+
 def get_db_connection():
-    """Get a connection to the PostgreSQL database."""
-    return psycopg2.connect(DATABASE_URL)
+    """Get a connection to the SQLite database."""
+    _ensure_schema()
+    return _configure_connection(
+        sqlite3.connect(DATABASE_URL, uri=_DB_IS_URI, check_same_thread=False)
+    )
 
 
 def _build_location_candidates(location: str) -> List[str]:
@@ -156,20 +199,20 @@ def get_available_vehicles(location: str = "", vehicle_type: str = "") -> List[D
         List of vehicle dictionaries
     """
     conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cursor = conn.cursor()
     
     query = "SELECT * FROM vehicles WHERE status = 'available'"
     params = []
     
     if vehicle_type:
-        query += " AND type = %s"
+        query += " AND type = ?"
         params.append(vehicle_type)
 
     if location:
         candidates = _build_location_candidates(location)
         for candidate in candidates:
             cursor.execute(
-                f"{query} AND lower(current_location) LIKE %s",
+                f"{query} AND lower(current_location) LIKE ?",
                 params + [f"%{candidate.lower()}%"],
             )
             vehicles = [dict(row) for row in cursor.fetchall()]
@@ -195,9 +238,9 @@ def get_available_vehicles(location: str = "", vehicle_type: str = "") -> List[D
 def get_vehicle_by_id(vehicle_id: str) -> Optional[Dict]:
     """Get a specific vehicle by ID."""
     conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cursor = conn.cursor()
     
-    cursor.execute("SELECT * FROM vehicles WHERE vehicle_id = %s", (vehicle_id,))
+    cursor.execute("SELECT * FROM vehicles WHERE vehicle_id = ?", (vehicle_id,))
     row = cursor.fetchone()
     cursor.close()
     conn.close()
@@ -219,7 +262,7 @@ def create_trip(pickup: str, dropoff: str, passengers: int,
         INSERT INTO trips (trip_id, user_id, pickup_location, dropoff_location, 
                           passenger_count, requested_time, special_requirements, 
                           status, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending', %s)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
     """, (trip_id, user_id, pickup, dropoff, passengers, requested_time, 
           requirements, datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
     
@@ -247,19 +290,19 @@ def create_dispatch(vehicle_id: str, trip_id: str, driver_name: str,
     cursor.execute("""
         INSERT INTO dispatches (dispatch_id, vehicle_id, trip_id, user_id, driver_name,
                                driver_contact, dispatch_time, status, estimated_arrival)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, 'dispatched', %s)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'dispatched', ?)
     """, (dispatch_id, vehicle_id, trip_id, user_id, driver_name, driver_contact,
           datetime.now().strftime("%Y-%m-%d %H:%M:%S"), estimated_arrival))
     
     # Update vehicle status to on_trip
     cursor.execute("""
-        UPDATE vehicles SET status = 'on_trip' WHERE vehicle_id = %s
+        UPDATE vehicles SET status = 'on_trip' WHERE vehicle_id = ?
     """, (vehicle_id,))
     
     # Update trip status only if trip_id exists (backward compatibility)
     if trip_id:
         cursor.execute("""
-            UPDATE trips SET status = 'dispatched' WHERE trip_id = %s
+            UPDATE trips SET status = 'dispatched' WHERE trip_id = ?
         """, (trip_id,))
     
     conn.commit()
@@ -272,14 +315,14 @@ def create_dispatch(vehicle_id: str, trip_id: str, driver_name: str,
 def get_dispatch_by_id(dispatch_id: str) -> Optional[Dict]:
     """Get dispatch details by ID."""
     conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cursor = conn.cursor()
     
     cursor.execute("""
         SELECT d.*, v.make, v.model, v.license_plate, t.pickup_location, t.dropoff_location
         FROM dispatches d
         LEFT JOIN vehicles v ON d.vehicle_id = v.vehicle_id
         LEFT JOIN trips t ON d.trip_id = t.trip_id
-        WHERE d.dispatch_id = %s
+        WHERE d.dispatch_id = ?
     """, (dispatch_id,))
     
     row = cursor.fetchone()
@@ -292,7 +335,7 @@ def get_dispatch_by_id(dispatch_id: str) -> Optional[Dict]:
 def get_all_dispatches(status: str = None) -> List[Dict]:
     """Get all dispatches, optionally filtered by status."""
     conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cursor = conn.cursor()
     
     query = """
         SELECT d.*, v.make, v.model, v.license_plate, v.type,
@@ -303,7 +346,7 @@ def get_all_dispatches(status: str = None) -> List[Dict]:
     """
     
     if status:
-        query += " WHERE d.status = %s"
+        query += " WHERE d.status = ?"
         cursor.execute(query, (status,))
     else:
         cursor.execute(query)
@@ -351,7 +394,7 @@ def create_booking(user_id: str, vehicle_id: str, pickup_location: str,
                             dropoff_location, pickup_time, passenger_count,
                             distance_km, duration_minutes, estimated_cost,
                             special_requirements, status, created_at, calendar_event_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'confirmed', %s, %s)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?)
     """, (booking_id, user_id, vehicle_id, pickup_location, dropoff_location,
           pickup_time, passenger_count, distance_km, duration_minutes,
           estimated_cost, special_requirements, 
@@ -377,22 +420,22 @@ def get_user_bookings(user_id: str, status: str = None, limit: int = 10) -> List
         List of booking dictionaries
     """
     conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cursor = conn.cursor()
     
     query = """
         SELECT b.*, v.make, v.model, v.type, v.license_plate
         FROM bookings b
         LEFT JOIN vehicles v ON b.vehicle_id = v.vehicle_id
-        WHERE b.user_id = %s
+        WHERE b.user_id = ?
     """
     
     params = [user_id]
     
     if status:
-        query += " AND b.status = %s"
+        query += " AND b.status = ?"
         params.append(status)
     
-    query += " ORDER BY b.created_at DESC LIMIT %s"
+    query += " ORDER BY b.created_at DESC LIMIT ?"
     params.append(limit)
     
     cursor.execute(query, params)
@@ -406,7 +449,7 @@ def get_user_bookings(user_id: str, status: str = None, limit: int = 10) -> List
 def get_booking_by_id(booking_id: str) -> Optional[Dict]:
     """Get a specific booking by ID."""
     conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cursor = conn.cursor()
     
     cursor.execute("""
         SELECT b.*, v.make, v.model, v.type, v.license_plate, v.features,
@@ -414,13 +457,29 @@ def get_booking_by_id(booking_id: str) -> Optional[Dict]:
         FROM bookings b
         LEFT JOIN vehicles v ON b.vehicle_id = v.vehicle_id
         LEFT JOIN users u ON b.user_id = u.user_id
-        WHERE b.booking_id = %s
+        WHERE b.booking_id = ?
     """, (booking_id,))
     
     row = cursor.fetchone()
     cursor.close()
     conn.close()
     
+    return dict(row) if row else None
+
+
+def get_booking_by_calendar_event_id(event_id: str) -> Optional[Dict]:
+    """Get a specific booking by calendar event ID."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT * FROM bookings WHERE calendar_event_id = ?
+    """, (event_id,))
+
+    row = cursor.fetchone()
+    cursor.close()
+    conn.close()
+
     return dict(row) if row else None
 
 
@@ -431,7 +490,7 @@ def cancel_booking(booking_id: str) -> bool:
         cursor = conn.cursor()
         
         cursor.execute("""
-            UPDATE bookings SET status = 'cancelled' WHERE booking_id = %s
+            UPDATE bookings SET status = 'cancelled' WHERE booking_id = ?
         """, (booking_id,))
         
         conn.commit()
@@ -445,25 +504,25 @@ def cancel_booking(booking_id: str) -> bool:
 def get_user_stats(user_id: str) -> Dict:
     """Get user's booking statistics."""
     conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cursor = conn.cursor()
     
     # Total bookings
     cursor.execute("""
-        SELECT COUNT(*) as total FROM bookings WHERE user_id = %s
+        SELECT COUNT(*) as total FROM bookings WHERE user_id = ?
     """, (user_id,))
     total = cursor.fetchone()['total']
     
     # Completed bookings
     cursor.execute("""
         SELECT COUNT(*) as completed FROM bookings 
-        WHERE user_id = %s AND status = 'completed'
+        WHERE user_id = ? AND status = 'completed'
     """, (user_id,))
     completed = cursor.fetchone()['completed']
     
     # Total spent
     cursor.execute("""
         SELECT SUM(estimated_cost) as total_spent FROM bookings 
-        WHERE user_id = %s AND status IN ('completed', 'confirmed')
+        WHERE user_id = ? AND status IN ('completed', 'confirmed')
     """, (user_id,))
     total_spent = cursor.fetchone()['total_spent'] or 0
     
@@ -506,7 +565,7 @@ def save_booking_summary(
             pickup_location, dropoff_location, pickup_time, estimated_cost,
             distance_km, duration_minutes, status, summary, created_at
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (booking_id) DO UPDATE SET
             session_id = EXCLUDED.session_id,
             vehicle_name = EXCLUDED.vehicle_name,
@@ -541,11 +600,11 @@ def save_booking_summary(
 
     cursor.execute("""
         DELETE FROM booking_chat_summaries
-        WHERE user_id = %s AND summary_id NOT IN (
+        WHERE user_id = ? AND summary_id NOT IN (
             SELECT summary_id FROM booking_chat_summaries
-            WHERE user_id = %s
+            WHERE user_id = ?
             ORDER BY created_at DESC
-            LIMIT %s
+            LIMIT ?
         )
     """, (user_id, user_id, limit))
 
@@ -557,15 +616,15 @@ def save_booking_summary(
 def get_recent_booking_summaries(user_id: str, limit: int = RECENT_BOOKING_HISTORY_LIMIT) -> List[Dict]:
     """Return the most recent booking summaries for a user."""
     conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cursor = conn.cursor()
     cursor.execute("""
         SELECT summary_id, booking_id, session_id, vehicle_name, vehicle_type,
                pickup_location, dropoff_location, pickup_time, estimated_cost,
                distance_km, duration_minutes, status, summary, created_at
         FROM booking_chat_summaries
-        WHERE user_id = %s
+        WHERE user_id = ?
         ORDER BY created_at DESC
-        LIMIT %s
+        LIMIT ?
     """, (user_id, limit))
     summaries = [dict(row) for row in cursor.fetchall()]
     cursor.close()
@@ -587,13 +646,13 @@ def save_chat_history(
 
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("ALTER TABLE chat_history ADD COLUMN IF NOT EXISTS messages TEXT")
+    _ensure_column(conn, "chat_history", "messages", "TEXT")
     messages_json = json.dumps(messages or [])
     cursor.execute("""
         INSERT INTO chat_history (
             history_id, user_id, session_id, summary, last_message, messages, created_at
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (session_id) DO UPDATE SET
             summary = EXCLUDED.summary,
             last_message = EXCLUDED.last_message,
@@ -603,11 +662,11 @@ def save_chat_history(
 
     cursor.execute("""
         DELETE FROM chat_history
-        WHERE user_id = %s AND history_id NOT IN (
+        WHERE user_id = ? AND history_id NOT IN (
             SELECT history_id FROM chat_history
-            WHERE user_id = %s
+            WHERE user_id = ?
             ORDER BY created_at DESC
-            LIMIT %s
+            LIMIT ?
         )
     """, (user_id, user_id, limit))
 
@@ -619,18 +678,18 @@ def save_chat_history(
 def get_recent_chat_history(user_id: str, limit: int = RECENT_CHAT_HISTORY_LIMIT) -> List[Dict]:
     """Return recent chat sessions for display."""
     conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-    cursor.execute("ALTER TABLE chat_history ADD COLUMN IF NOT EXISTS messages TEXT")
+    cursor = conn.cursor()
+    _ensure_column(conn, "chat_history", "messages", "TEXT")
     cursor.execute("""
         SELECT history_id, session_id, summary, last_message, messages, created_at
         FROM chat_history
-        WHERE user_id = %s
+        WHERE user_id = ?
         ORDER BY created_at DESC
-        LIMIT %s
+        LIMIT ?
     """, (user_id, limit))
     history = []
     for row in cursor.fetchall():
-        messages_json = row.get("messages")
+        messages_json = row["messages"]
         parsed_messages = []
         if messages_json:
             try:
@@ -659,7 +718,7 @@ def get_recent_chat_history(user_id: str, limit: int = RECENT_CHAT_HISTORY_LIMIT
                 entry["messages"] = messages
                 last_message = messages[-1]["content"][:160] if messages else None
                 cursor.execute(
-                    "UPDATE chat_history SET messages = %s, last_message = %s WHERE session_id = %s",
+                    "UPDATE chat_history SET messages = ?, last_message = ? WHERE session_id = ?",
                     (json.dumps(messages), last_message, session_id),
                 )
             conn.commit()

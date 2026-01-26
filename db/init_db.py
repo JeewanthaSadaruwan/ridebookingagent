@@ -1,33 +1,40 @@
 """Initialize the vehicle dispatch database with tables and mock data."""
 
-import psycopg2
 import csv
+import sqlite3
 from pathlib import Path
 from config.settings import DATABASE_URL
 
 CSV_DIR = Path(__file__).parent.parent / "csv"
 
 
-def init_database():
+def _connect():
+    conn = sqlite3.connect(
+        DATABASE_URL,
+        uri=DATABASE_URL.startswith("file:"),
+        check_same_thread=False,
+    )
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_database(reset: bool = False):
     """Create database tables and populate with data from CSV files."""
-    conn = psycopg2.connect(DATABASE_URL)
+    conn = _connect()
     cursor = conn.cursor()
     
     # Check and add missing columns (migration)
     def add_column_if_not_exists(table_name, column_name, column_type):
         """Add a column to a table if it doesn't exist."""
         try:
-            cursor.execute(f"""
-                SELECT column_name 
-                FROM information_schema.columns 
-                WHERE table_name=%s AND column_name=%s
-            """, (table_name, column_name))
-            
-            if not cursor.fetchone():
+            cursor.execute(f"PRAGMA table_info({table_name})")
+            columns = {row["name"] for row in cursor.fetchall()}
+            if column_name not in columns:
                 cursor.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_type}")
                 conn.commit()
                 print(f"✅ Added column '{column_name}' to table '{table_name}'")
-        except psycopg2.Error as e:
+        except sqlite3.Error:
             # Table might not exist yet, that's okay
             conn.rollback()
             pass
@@ -163,7 +170,7 @@ def init_database():
     cursor.execute("SELECT COUNT(*) FROM vehicles")
     vehicle_count = cursor.fetchone()[0]
     
-    if vehicle_count > 0:
+    if reset and vehicle_count > 0:
         print("⚠️  Database already contains data. Clearing existing data...")
         cursor.execute("DELETE FROM dispatches")
         cursor.execute("DELETE FROM bookings")
@@ -174,9 +181,9 @@ def init_database():
         conn.commit()
         print("✅ Existing data cleared.")
     
-    # Load vehicles from CSV
+    # Load vehicles from CSV (only if table is empty or reset is requested)
     vehicles_csv = CSV_DIR / "vehicles.csv"
-    if vehicles_csv.exists():
+    if vehicles_csv.exists() and (reset or vehicle_count == 0):
         with open(vehicles_csv, 'r', encoding='utf-8') as f:
             reader = csv.DictReader(f)
             vehicles = []
@@ -195,11 +202,11 @@ def init_database():
                     row['make'],
                     row['model']
                 ))
-            
+
             cursor.executemany("""
-                INSERT INTO vehicles (vehicle_id, type, capacity, features, current_location, 
+                INSERT OR IGNORE INTO vehicles (vehicle_id, type, capacity, features, current_location, 
                                     status, license_plate, year, make, model)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, vehicles)
             print(f"   ✅ Loaded {len(vehicles)} vehicles from CSV")
     
@@ -210,5 +217,4 @@ def init_database():
 
 
 if __name__ == "__main__":
-    init_database()
-
+    init_database(reset=True)

@@ -1,36 +1,72 @@
-"""Booking service to keep tools decoupled from database access."""
+"""Booking service client for external microservice calls."""
 
 from typing import Dict, List, Optional
 
-from db.database import (
-    get_user_bookings as get_user_bookings_db,
-    get_booking_by_id as get_booking_by_id_db,
-    get_booking_by_calendar_event_id as get_booking_by_calendar_event_id_db,
-    cancel_booking as cancel_booking_db,
-    create_booking as create_booking_db,
-    save_booking_summary as save_booking_summary_db,
-    create_dispatch as create_dispatch_db,
-)
+import requests
+
+from config.settings import BOOKING_SERVICE_URL, SERVICE_TIMEOUT_SECONDS
+
+
+def _booking_url(path: str) -> str:
+    return f"{BOOKING_SERVICE_URL.rstrip('/')}{path}"
 
 
 def get_user_bookings(user_id: str, limit: int = 10) -> List[Dict]:
     """Return bookings for a user."""
-    return get_user_bookings_db(user_id, limit=limit)
+    response = requests.get(
+        _booking_url(f"/bookings/user/{user_id}"),
+        params={"limit": limit},
+        timeout=SERVICE_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    return response.json().get("data", [])
+
+
+def get_recent_booking_summaries(user_id: str, limit: int = 10) -> List[Dict]:
+    """Return recent booking summaries for a user."""
+    response = requests.get(
+        _booking_url(f"/booking_summaries/user/{user_id}"),
+        params={"limit": limit},
+        timeout=SERVICE_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    return response.json().get("data", [])
 
 
 def get_booking_by_id(booking_id: str) -> Optional[Dict]:
     """Return a booking by booking ID."""
-    return get_booking_by_id_db(booking_id)
+    response = requests.get(
+        _booking_url(f"/bookings/{booking_id}"),
+        timeout=SERVICE_TIMEOUT_SECONDS,
+    )
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    return response.json().get("data")
 
 
 def get_booking_by_calendar_event_id(event_id: str) -> Optional[Dict]:
     """Return a booking by calendar event ID."""
-    return get_booking_by_calendar_event_id_db(event_id)
+    response = requests.get(
+        _booking_url(f"/bookings/calendar/{event_id}"),
+        timeout=SERVICE_TIMEOUT_SECONDS,
+    )
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    return response.json().get("data")
 
 
 def cancel_booking(booking_id: str) -> bool:
     """Cancel a booking by booking ID."""
-    return cancel_booking_db(booking_id)
+    response = requests.post(
+        _booking_url(f"/bookings/{booking_id}/cancel"),
+        timeout=SERVICE_TIMEOUT_SECONDS,
+    )
+    if response.status_code == 404:
+        return False
+    response.raise_for_status()
+    return bool(response.json().get("success", False))
 
 
 def create_booking(
@@ -47,19 +83,25 @@ def create_booking(
     calendar_event_id: str | None = None,
 ) -> str:
     """Create a booking record and return the booking ID."""
-    return create_booking_db(
-        user_id=user_id,
-        vehicle_id=vehicle_id,
-        pickup_location=pickup_location,
-        dropoff_location=dropoff_location,
-        pickup_time=pickup_time,
-        passenger_count=passenger_count,
-        distance_km=distance_km,
-        duration_minutes=duration_minutes,
-        estimated_cost=estimated_cost,
-        special_requirements=special_requirements,
-        calendar_event_id=calendar_event_id,
+    response = requests.post(
+        _booking_url("/bookings"),
+        json={
+            "user_id": user_id,
+            "vehicle_id": vehicle_id,
+            "pickup_location": pickup_location,
+            "dropoff_location": dropoff_location,
+            "pickup_time": pickup_time,
+            "passenger_count": passenger_count,
+            "distance_km": distance_km,
+            "duration_minutes": duration_minutes,
+            "estimated_cost": estimated_cost,
+            "special_requirements": special_requirements,
+            "calendar_event_id": calendar_event_id,
+        },
+        timeout=SERVICE_TIMEOUT_SECONDS,
     )
+    response.raise_for_status()
+    return response.json().get("booking_id")
 
 
 def save_booking_summary(
@@ -79,22 +121,27 @@ def save_booking_summary(
     summary: str,
 ) -> None:
     """Persist a booking summary for quick retrieval."""
-    save_booking_summary_db(
-        user_id=user_id,
-        booking_id=booking_id,
-        vehicle_id=vehicle_id,
-        session_id=session_id,
-        vehicle_name=vehicle_name,
-        vehicle_type=vehicle_type,
-        pickup_location=pickup_location,
-        dropoff_location=dropoff_location,
-        pickup_time=pickup_time,
-        estimated_cost=estimated_cost,
-        distance_km=distance_km,
-        duration_minutes=duration_minutes,
-        status=status,
-        summary=summary,
+    response = requests.post(
+        _booking_url("/booking_summaries"),
+        json={
+            "user_id": user_id,
+            "booking_id": booking_id,
+            "vehicle_id": vehicle_id,
+            "session_id": session_id,
+            "vehicle_name": vehicle_name,
+            "vehicle_type": vehicle_type,
+            "pickup_location": pickup_location,
+            "dropoff_location": dropoff_location,
+            "pickup_time": pickup_time,
+            "estimated_cost": estimated_cost,
+            "distance_km": distance_km,
+            "duration_minutes": duration_minutes,
+            "status": status,
+            "summary": summary,
+        },
+        timeout=SERVICE_TIMEOUT_SECONDS,
     )
+    response.raise_for_status()
 
 
 def create_dispatch(
@@ -110,15 +157,21 @@ def create_dispatch(
     user_id: str | None = None,
 ) -> str:
     """Create a dispatch record."""
-    return create_dispatch_db(
-        vehicle_id=vehicle_id,
-        trip_id=trip_id,
-        driver_name=driver_name,
-        driver_contact=driver_contact,
-        estimated_arrival=estimated_arrival,
-        pickup_location=pickup_location,
-        dropoff_location=dropoff_location,
-        passenger_count=passenger_count,
-        special_requirements=special_requirements,
-        user_id=user_id,
+    response = requests.post(
+        _booking_url("/dispatches"),
+        json={
+            "vehicle_id": vehicle_id,
+            "trip_id": trip_id,
+            "driver_name": driver_name,
+            "driver_contact": driver_contact,
+            "estimated_arrival": estimated_arrival,
+            "pickup_location": pickup_location,
+            "dropoff_location": dropoff_location,
+            "passenger_count": passenger_count,
+            "special_requirements": special_requirements,
+            "user_id": user_id,
+        },
+        timeout=SERVICE_TIMEOUT_SECONDS,
     )
+    response.raise_for_status()
+    return response.json().get("dispatch_id")

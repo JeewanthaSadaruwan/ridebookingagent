@@ -1,12 +1,15 @@
 """Tool to cancel bookings and remove calendar events."""
 
 import os
-import sqlite3
 from googleapiclient.discovery import build
 from google.oauth2.credentials import Credentials
 from google.auth.exceptions import RefreshError
 from strands import tool
-from db.database import get_booking_by_id, cancel_booking as cancel_booking_db, get_db_connection
+from services.booking_service import (
+    get_booking_by_id,
+    cancel_booking as cancel_booking_db,
+    get_booking_by_calendar_event_id,
+)
 
 SCOPES = ["https://www.googleapis.com/auth/calendar"]
 TOKEN_FILE = "token.json"
@@ -30,16 +33,7 @@ def get_calendar_service():
 
 
 def _get_booking_by_calendar_event_id(event_id: str):
-    conn = get_db_connection()
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT * FROM bookings WHERE calendar_event_id = ?",
-        (event_id,),
-    )
-    row = cursor.fetchone()
-    conn.close()
-    return dict(row) if row else None
+    return get_booking_by_calendar_event_id(event_id)
 
 
 @tool(description="Cancel a booking and remove it from calendar")

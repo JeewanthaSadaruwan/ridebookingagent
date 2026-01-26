@@ -72,6 +72,11 @@ Thumbs.db
 *.log
 logs/
 
+# SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+
 # Temporary files
 tmp/
 temp/

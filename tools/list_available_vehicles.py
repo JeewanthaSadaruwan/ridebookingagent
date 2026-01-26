@@ -1,7 +1,7 @@
 """Tool for listing available vehicles in the fleet."""
 
 from strands import tool
-from db.database import get_available_vehicles
+from services.vehicle_service import list_available_vehicles as list_available_vehicles_service
 
 
 @tool
@@ -16,5 +16,4 @@ def list_available_vehicles(location: str = "", vehicle_type: str = "") -> list:
     Returns:
         list: List of available vehicles with details
     """
-    vehicles = get_available_vehicles(location, vehicle_type)
-    return vehicles
+    return list_available_vehicles_service(location, vehicle_type)

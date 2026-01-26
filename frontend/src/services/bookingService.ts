@@ -7,7 +7,7 @@ export const bookingService = {
    */
   async getMyBookings(): Promise<Booking[]> {
     try {
-      const response = await apiClient.get<ApiResponse<Booking[]>>('/bookings/my');
+      const response = await apiClient.get<ApiResponse<Booking[]>>('bookings/my');
       return response.data.data || [];
     } catch (error) {
       throw new Error(handleApiError(error));
@@ -19,7 +19,7 @@ export const bookingService = {
    */
   async createBooking(request: CreateBookingRequest): Promise<Booking> {
     try {
-      const response = await apiClient.post<ApiResponse<Booking>>('/bookings', request);
+      const response = await apiClient.post<ApiResponse<Booking>>('bookings', request);
       return response.data.data!;
     } catch (error) {
       throw new Error(handleApiError(error));
@@ -31,7 +31,7 @@ export const bookingService = {
    */
   async cancelBooking(bookingId: string): Promise<void> {
     try {
-      await apiClient.post(`/bookings/${bookingId}/cancel`);
+      await apiClient.post(`bookings/${bookingId}/cancel`);
     } catch (error) {
       throw new Error(handleApiError(error));
     }
@@ -42,7 +42,7 @@ export const bookingService = {
    */
   async getBooking(bookingId: string): Promise<Booking> {
     try {
-      const response = await apiClient.get<ApiResponse<Booking>>(`/bookings/${bookingId}`);
+      const response = await apiClient.get<ApiResponse<Booking>>(`bookings/${bookingId}`);
       return response.data.data!;
     } catch (error) {
       throw new Error(handleApiError(error));
@@ -54,7 +54,7 @@ export const bookingService = {
    */
   async getRecentBookingSummaries(): Promise<BookingSummary[]> {
     try {
-      const response = await apiClient.get<ApiResponse<BookingSummary[]>>('/bookings/recent');
+      const response = await apiClient.get<ApiResponse<BookingSummary[]>>('bookings/recent');
       return response.data.data || [];
     } catch (error) {
       throw new Error(handleApiError(error));
