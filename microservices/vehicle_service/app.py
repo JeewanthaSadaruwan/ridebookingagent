@@ -3,7 +3,15 @@
 from pathlib import Path
 import sys
 
-ROOT_DIR = Path(__file__).resolve().parents[2]
+
+def _find_repo_root(start: Path) -> Path:
+    for candidate in [start, *start.parents]:
+        if (candidate / "db").is_dir() and (candidate / "config").is_dir():
+            return candidate
+    return start
+
+
+ROOT_DIR = _find_repo_root(Path(__file__).resolve())
 if str(ROOT_DIR) not in sys.path:
     sys.path.append(str(ROOT_DIR))
 
