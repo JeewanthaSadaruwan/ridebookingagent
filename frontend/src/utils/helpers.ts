@@ -1,4 +1,4 @@
-import { format, formatDistance } from 'date-fns';
+import { format, formatDistance as formatDistanceToNow } from 'date-fns';
 
 /**
  * Format date to readable string
@@ -41,7 +41,7 @@ export const formatRelativeTime = (date: string | Date): string => {
   if (Number.isNaN(parsed.getTime())) {
     return '-';
   }
-  return formatDistance(parsed, new Date(), { addSuffix: true });
+  return formatDistanceToNow(parsed, new Date(), { addSuffix: true });
 };
 
 /**

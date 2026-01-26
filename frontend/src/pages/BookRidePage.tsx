@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useBookingStore } from '@/store/bookingStore';
 import { chatService } from '@/services/chatService';
-import { MessageRole } from '@/types';
+import type { Message, MessageRole } from '@/types';
 import { locationService } from '@/services/locationService';
 import { ChatContainer } from '@/components/ChatContainer';
 import { ChatInput } from '@/components/ChatInput';
@@ -13,7 +13,7 @@ import { Button } from '@/components/Button';
 import { formatRelativeTime, generateId } from '@/utils/helpers';
 import toast from 'react-hot-toast';
 
-export const BookRidePage: React.FC = () => {
+export const BookRidePage = () => {
   const [isMapPicking, setIsMapPicking] = useState(false);
   const [mapPickMode, setMapPickMode] = useState<'pickup' | 'dropoff' | null>(null);
   const [isResolvingPick, setIsResolvingPick] = useState(false);
@@ -100,7 +100,7 @@ export const BookRidePage: React.FC = () => {
   });
 
   const handleSendMessage = (message: string) => {
-    const userMessage = {
+    const userMessage: Message = {
       id: generateId(),
       role: 'user',
       content: message,
@@ -144,7 +144,8 @@ export const BookRidePage: React.FC = () => {
       }
     }
 
-    const historyPayload = [...historyBase, userMessage].map((msg) => ({
+    const historyPayload: Message[] = [...historyBase, userMessage].map((msg) => ({
+      id: msg.id,
       role: msg.role,
       content: msg.content,
       timestamp: msg.timestamp,

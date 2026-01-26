@@ -1,4 +1,3 @@
-import React from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useBookingStore } from '@/store/bookingStore';
 import { bookingService } from '@/services/bookingService';
@@ -7,7 +6,7 @@ import { Button } from './Button';
 import { formatPrice, formatDistance, formatDuration } from '@/utils/helpers';
 import toast from 'react-hot-toast';
 
-export const BookingConfirmationModal: React.FC = () => {
+export const BookingConfirmationModal = () => {
   const queryClient = useQueryClient();
   const {
     showConfirmationModal,
@@ -46,7 +45,9 @@ export const BookingConfirmationModal: React.FC = () => {
   });
 
   const handleConfirm = () => {
-    if (!pickup || !dropoff || !selectedVehicle) return;
+    if (!pickup || !dropoff || !selectedVehicle || !route) return;
+    const estimatedCost = selectedVehicle.estimatedPrice ||
+      (selectedVehicle.basePrice + route.distance * selectedVehicle.pricePerKm);
 
     createBookingMutation.mutate({
       pickup,
@@ -63,7 +64,7 @@ export const BookingConfirmationModal: React.FC = () => {
 
   if (!pickup || !dropoff || !selectedVehicle || !route) return null;
 
-  const estimatedCost = selectedVehicle.estimatedPrice || 
+  const estimatedCost = selectedVehicle.estimatedPrice ||
     (selectedVehicle.basePrice + route.distance * selectedVehicle.pricePerKm);
 
   return (

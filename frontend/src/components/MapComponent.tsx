@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Location, Route } from '@/types';
@@ -27,7 +27,7 @@ interface MapComponentProps {
   onMapSelect?: (lat: number, lon: number) => void;
 }
 
-export const MapComponent: React.FC<MapComponentProps> = ({
+export const MapComponent = ({
   pickup,
   dropoff,
   route,
@@ -35,7 +35,7 @@ export const MapComponent: React.FC<MapComponentProps> = ({
   onDropoffMove,
   isPicking,
   onMapSelect,
-}) => {
+}: MapComponentProps) => {
   const mapRef = useRef<L.Map | null>(null);
   const pickupMarkerRef = useRef<L.Marker | null>(null);
   const dropoffMarkerRef = useRef<L.Marker | null>(null);
