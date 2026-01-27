@@ -5,7 +5,13 @@ import sqlite3
 from pathlib import Path
 from config.settings import DATABASE_URL
 
-CSV_DIR = Path(__file__).parent.parent / "csv"
+CSV_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "microservices"
+    / "vehicle_service"
+    / "data"
+    / "vehicles.csv"
+)
 
 
 def _connect():
@@ -182,7 +188,7 @@ def init_database(reset: bool = False):
         print("✅ Existing data cleared.")
     
     # Load vehicles from CSV (only if table is empty or reset is requested)
-    vehicles_csv = CSV_DIR / "vehicles.csv"
+    vehicles_csv = CSV_PATH
     if vehicles_csv.exists() and (reset or vehicle_count == 0):
         with open(vehicles_csv, 'r', encoding='utf-8') as f:
             reader = csv.DictReader(f)

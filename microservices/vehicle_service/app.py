@@ -1,28 +1,19 @@
 """FastAPI microservice for vehicle operations."""
 
-from pathlib import Path
-import sys
-
-
-def _find_repo_root(start: Path) -> Path:
-    for candidate in [start, *start.parents]:
-        if (candidate / "db").is_dir() and (candidate / "config").is_dir():
-            return candidate
-    return start
-
-
-ROOT_DIR = _find_repo_root(Path(__file__).resolve())
-if str(ROOT_DIR) not in sys.path:
-    sys.path.append(str(ROOT_DIR))
-
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 
+from db import init_db
 from db.database import get_available_vehicles, get_vehicle_by_id
 
 
 app = FastAPI(title="Vehicle Service", version="1.0.0")
+
+
+@app.on_event("startup")
+def init_database_on_startup() -> None:
+    init_db.init_database()
 
 
 @app.get("/health")
