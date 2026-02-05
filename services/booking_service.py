@@ -4,11 +4,27 @@ from typing import Dict, List, Optional
 
 import requests
 
-from config.settings import BOOKING_SERVICE_URL, SERVICE_TIMEOUT_SECONDS
+from config.settings import (
+    BOOKING_SERVICE_URL,
+    MICROSERVICE_API_KEY,
+    MICROSERVICE_API_KEY_HEADER,
+    MICROSERVICE_BEARER_TOKEN,
+    SERVICE_TIMEOUT_SECONDS,
+)
 
 
 def _booking_url(path: str) -> str:
     return f"{BOOKING_SERVICE_URL.rstrip('/')}{path}"
+
+
+def _microservice_headers() -> Dict[str, str]:
+    """Build auth headers for deployed microservice gateways when configured."""
+    headers: Dict[str, str] = {}
+    if MICROSERVICE_BEARER_TOKEN:
+        headers["Authorization"] = f"Bearer {MICROSERVICE_BEARER_TOKEN}"
+    if MICROSERVICE_API_KEY and MICROSERVICE_API_KEY_HEADER:
+        headers[MICROSERVICE_API_KEY_HEADER] = MICROSERVICE_API_KEY
+    return headers
 
 
 def get_user_bookings(user_id: str, limit: int = 10) -> List[Dict]:
@@ -16,6 +32,7 @@ def get_user_bookings(user_id: str, limit: int = 10) -> List[Dict]:
     response = requests.get(
         _booking_url(f"/bookings/user/{user_id}"),
         params={"limit": limit},
+        headers=_microservice_headers(),
         timeout=SERVICE_TIMEOUT_SECONDS,
     )
     response.raise_for_status()
@@ -27,6 +44,7 @@ def get_recent_booking_summaries(user_id: str, limit: int = 10) -> List[Dict]:
     response = requests.get(
         _booking_url(f"/booking_summaries/user/{user_id}"),
         params={"limit": limit},
+        headers=_microservice_headers(),
         timeout=SERVICE_TIMEOUT_SECONDS,
     )
     response.raise_for_status()
@@ -37,6 +55,7 @@ def get_booking_by_id(booking_id: str) -> Optional[Dict]:
     """Return a booking by booking ID."""
     response = requests.get(
         _booking_url(f"/bookings/{booking_id}"),
+        headers=_microservice_headers(),
         timeout=SERVICE_TIMEOUT_SECONDS,
     )
     if response.status_code == 404:
@@ -49,6 +68,7 @@ def get_booking_by_calendar_event_id(event_id: str) -> Optional[Dict]:
     """Return a booking by calendar event ID."""
     response = requests.get(
         _booking_url(f"/bookings/calendar/{event_id}"),
+        headers=_microservice_headers(),
         timeout=SERVICE_TIMEOUT_SECONDS,
     )
     if response.status_code == 404:
@@ -61,6 +81,7 @@ def cancel_booking(booking_id: str) -> bool:
     """Cancel a booking by booking ID."""
     response = requests.post(
         _booking_url(f"/bookings/{booking_id}/cancel"),
+        headers=_microservice_headers(),
         timeout=SERVICE_TIMEOUT_SECONDS,
     )
     if response.status_code == 404:
@@ -85,6 +106,7 @@ def create_booking(
     """Create a booking record and return the booking ID."""
     response = requests.post(
         _booking_url("/bookings"),
+        headers=_microservice_headers(),
         json={
             "user_id": user_id,
             "vehicle_id": vehicle_id,
@@ -123,6 +145,7 @@ def save_booking_summary(
     """Persist a booking summary for quick retrieval."""
     response = requests.post(
         _booking_url("/booking_summaries"),
+        headers=_microservice_headers(),
         json={
             "user_id": user_id,
             "booking_id": booking_id,
@@ -159,6 +182,7 @@ def create_dispatch(
     """Create a dispatch record."""
     response = requests.post(
         _booking_url("/dispatches"),
+        headers=_microservice_headers(),
         json={
             "vehicle_id": vehicle_id,
             "trip_id": trip_id,

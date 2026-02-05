@@ -10,7 +10,10 @@ sys.path.insert(0, str(project_root))
 
 import os
 from dotenv import load_dotenv
-from agents.dispatch_agent import dispatch_agent
+from agents.booking_agent import BookingAgent
+
+# Enable tool console mode for Strands agent (shows tool calls in terminal)
+os.environ["STRANDS_TOOL_CONSOLE_MODE"] = "enabled"
 
 # Load environment variables
 load_dotenv()
@@ -42,11 +45,13 @@ if __name__ == "__main__":
     # Initialize the ride booking agent
     try:
         print("🔄 Initializing Ride Booking Agent...")
+        booking_agent = BookingAgent()
         print("✅ Ride Booking Agent ready!")
         print("🤖 All tools loaded - ready for anywhere-to-anywhere bookings!")
         print()
     except Exception as e:
-        print(f"❌ Error initializing Dispatch Agent: {str(e)}")
+        print(f"❌ Error initializing Ride Booking Agent: {str(e)}")
+        raise
 
     # Run the agent in a loop for interactive conversation
     while True:
@@ -65,7 +70,7 @@ if __name__ == "__main__":
                 break
 
             print("🤖 DispatchBot: ", end="")
-            response = dispatch_agent(user_input)
+            response = booking_agent.invoke(user_input)
             print("\n")
 
         except KeyboardInterrupt:

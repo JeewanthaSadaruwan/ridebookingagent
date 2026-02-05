@@ -1,15 +1,31 @@
-"""SQLite helpers for booking_service (in-memory demo DB)."""
+"""SQLite helpers for booking_service.
+
+By default this now uses a file-backed SQLite database so data survives
+restarts and can be shared across processes (backend + microservices).
+"""
 
 from __future__ import annotations
 
 import sqlite3
 import uuid
+import os
 from datetime import datetime
 from typing import Dict, List, Optional
 
-DATABASE_URL = "sqlite:///:memory:"
+from dotenv import load_dotenv
 
-_CONN = sqlite3.connect(":memory:", check_same_thread=False)
+# Load environment variables from .env if present
+load_dotenv()
+
+# Use a persistent, shared database by default.
+# You can override this in .env, e.g.:
+#   DATABASE_URL=ride_booking.db
+# or:
+#   DATABASE_URL=file:ride_booking?mode=memory&cache=shared
+DATABASE_URL = os.getenv("DATABASE_URL", "ride_booking.db")
+_DB_IS_URI = DATABASE_URL.startswith("file:")
+
+_CONN = sqlite3.connect(DATABASE_URL, uri=_DB_IS_URI, check_same_thread=False)
 _CONN.row_factory = sqlite3.Row
 _CONN.execute("PRAGMA foreign_keys = ON")
 

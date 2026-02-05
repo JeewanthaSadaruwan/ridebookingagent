@@ -23,3 +23,8 @@ DATABASE_URL = os.getenv(
 BOOKING_SERVICE_URL = os.getenv("BOOKING_SERVICE_URL", "http://localhost:9001")
 VEHICLE_SERVICE_URL = os.getenv("VEHICLE_SERVICE_URL", "http://localhost:9002")
 SERVICE_TIMEOUT_SECONDS = float(os.getenv("SERVICE_TIMEOUT_SECONDS", "10"))
+
+# Optional microservice auth (for deployed gateways like Choreo)
+MICROSERVICE_BEARER_TOKEN = os.getenv("MICROSERVICE_BEARER_TOKEN", "").strip()
+MICROSERVICE_API_KEY = os.getenv("MICROSERVICE_API_KEY", "").strip()
+MICROSERVICE_API_KEY_HEADER = os.getenv("MICROSERVICE_API_KEY_HEADER", "x-api-key").strip()
